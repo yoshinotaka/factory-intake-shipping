@@ -164,6 +164,19 @@ def _format_tag_for_display(left: str, right_int: int, right_width: int) -> str:
     return f"{left}-{str(right_int).zfill(right_width)}"
 
 
+def _advance_tag(left: str, start_right: int, right_width: int, offset: int) -> str:
+    """開始タグから offset 個先のタグを UI 表示形式で返す。
+
+    タグは 0-000 → … → 0-999 → 1-000 → … → 9-999 → 0-000 と 1 万番で周回するので、
+    右 3 桁が 999 を超えたら左の桁に繰り上げる（"2-999" の次は "2-1000" ではなく "3-000"）。
+    左の桁数は入力に合わせる（"02-999" の次は "03-000"）。右が 3 桁でない入力は従来どおり右だけ進める。
+    """
+    if right_width == 3 and left.isdigit() and int(left) <= 9:
+        total = (int(left) * 1000 + start_right + offset) % 10000
+        return _format_tag_for_display(str(total // 1000).zfill(len(left)), total % 1000, 3)
+    return _format_tag_for_display(left, start_right + offset, right_width)
+
+
 @intake_bp.route('/api/lookup_range', methods=['GET'])
 @login_required
 def api_lookup_range():
@@ -211,8 +224,7 @@ def api_lookup_range():
     pattern_to_tag = {}
     all_patterns = set()
     for offset in range(count):
-        rint = start_right + offset
-        display_tag = _format_tag_for_display(left, rint, right_width)
+        display_tag = _advance_tag(left, start_right, right_width, offset)
         # 入力形式を保ったまま検索パターン展開
         patterns = normalize_tag_number_for_search(display_tag)
         target_tags.append({'display': display_tag, 'patterns': patterns})
