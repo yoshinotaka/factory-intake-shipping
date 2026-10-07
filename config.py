@@ -26,7 +26,11 @@ class BaseConfig:
     SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
 
     # セッション設定
-    PERMANENT_SESSION_LIFETIME = timedelta(hours=8)
+    # PERMANENT_SESSION_LIFETIME は king-req と必ず揃える（king-req と同じ env・既定 10 日）。
+    # 短いと /fi 側が king-req の Cookie を「期限切れ」として捨て、csrf_token の無い
+    # セッションで上書きする → 店舗の請求送信が CSRF 400 になる（2026-10-07 21店）。
+    PERMANENT_SESSION_LIFETIME = timedelta(
+        minutes=int(os.environ.get('SESSION_TIMEOUT_MINUTES', str(10 * 24 * 60))))
     SESSION_COOKIE_SECURE = False  # 本番環境では True に
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = 'Lax'
