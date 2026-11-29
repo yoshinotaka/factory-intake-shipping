@@ -105,9 +105,12 @@ cd "${PROJECT_DIR}" || {
 }
 
 # CSV取り込み実行
+# 終了コードは python のものを見る（PIPESTATUS[0]）。単に $? だと tee の 0 になり、
+# 全行エラーでも「正常に完了」と記録されて retry_and_notify.py が「復旧」と通知していた
+# （2026-11-25〜28）。
 log "CSV取り込みを開始..."
 "${PYTHON}" run.py import-hanjow --date "${TARGET_DATE}" 2>&1 | tee -a "${LOG_FILE}"
-RESULT=$?
+RESULT=${PIPESTATUS[0]}
 
 if [ ${RESULT} -eq 0 ]; then
     log "CSV取り込みが正常に完了しました"

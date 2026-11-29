@@ -46,7 +46,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from sqlalchemy import func, text
 
 from factory_shipping.extensions import db
-from factory_shipping.intake.services import _parse_date
+from factory_shipping.intake.services import _parse_date, intake_date_str_from_row
 from factory_shipping.models import IntakeItem
 from factory_shipping.utils import today_jst
 
@@ -135,7 +135,8 @@ def read_return_csv(file_path: Path, stats: Counter) -> List[ReturnRow]:
                 slip_number = (row.get('伝票No') or '').strip() or None
                 tag_number = (row.get('タグ') or '').strip()
                 product_name = (row.get('商品名') or '').strip()
-                intake_date = _parse_date((row.get('預り日') or '').strip())
+                # 預り日の列名は 2026-11-25 から "預り日時"（時刻つき）。新旧どちらも読む
+                intake_date = _parse_date(intake_date_str_from_row(row))
                 returned_at = _parse_returned_at(row.get('返却日時') or '')
                 cancel = (row.get('取消') or '').strip()
             except Exception as e:

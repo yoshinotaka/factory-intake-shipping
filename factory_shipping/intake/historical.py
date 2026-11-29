@@ -50,7 +50,9 @@ from sqlalchemy import bindparam, text
 
 from factory_shipping.extensions import db
 from factory_shipping.intake.returns import RETURN_CSV_DIR, _parse_returned_at, _store_code
-from factory_shipping.intake.services import _get_or_create_store, _parse_amount, _parse_date
+from factory_shipping.intake.services import (
+    _get_or_create_store, _parse_amount, _parse_date, intake_date_str_from_row,
+)
 from factory_shipping.models import BUSINESS_MIN_INTAKE_DATE, IntakeItem, ItemStatus
 from factory_shipping.utils import now_jst
 
@@ -135,7 +137,8 @@ def read_intake_csv(file_path: Path, stats: Counter, *, has_cancel_column: bool 
                 store_name = store_full.split(':', 1)[1].strip() if ':' in store_full else store_full
                 if not store_code:
                     raise ValueError('店舗コードが空')
-                intake_date = _parse_date((row.get('預り日') or '').strip())
+                # 預り日の列名は 2026-11-25 から "預り日時"（時刻つき）。新旧どちらも読む
+                intake_date = _parse_date(intake_date_str_from_row(row))
                 amount_str = (row.get('売価') or '').strip()
                 returned_str = (row.get('返却日時') or '').strip()
                 parsed = IntakeRow(

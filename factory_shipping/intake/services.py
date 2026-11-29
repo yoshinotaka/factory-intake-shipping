@@ -17,6 +17,44 @@ from factory_shipping.utils import now_jst
 # ロガー設定
 logger = logging.getLogger(__name__)
 
+# 半蔵「売上台帳(ログ)」CSV の列名。
+# 預り日は 2026-11-25 の出力から列名が「預り日」→「預り日時」に変わり、値にも時刻が付いた
+# （"2026/11/25 16：45"。時刻の区切りは全角コロン）。古い CSV も読み直すので新旧どちらも受ける。
+# 返却 CSV（returns.py）・過去分（historical.py）も同じ列を読むので、ここを共通で使う。
+STORE_COLUMNS = ('店舗', '店舗名', 'store_name')
+INTAKE_DATE_COLUMNS = ('預り日', '預り日時', '預かり日', 'intake_date')
+
+
+def intake_date_str_from_row(row: Dict[str, str]) -> str:
+    """CSV の 1 行から預り日の文字列を取り出す（列名は新旧どちらでもよい）。無ければ空文字。"""
+    for column in INTAKE_DATE_COLUMNS:
+        value = (row.get(column) or '').strip()
+        if value:
+            return value
+    return ''
+
+
+def check_csv_columns(fieldnames) -> None:
+    """取り込みに必須の列（店舗・預り日）がヘッダーにあるか確かめる。無ければ ValueError。
+
+    列名が変わると全行が「預かり日が空です」になり、1 件も入らないまま毎晩流れ続ける
+    （2026-11-25 に実際に起きた）。1 行ずつエラーにせず、最初に分かる言葉で止める。
+    ヘッダー行そのものが無い（データなしの出力）ときは何もしない。行も無いので 0 件で終わる。
+    """
+    columns = [c for c in (fieldnames or []) if c]
+    if not columns:
+        return
+    missing = []
+    if not any(c in columns for c in STORE_COLUMNS):
+        missing.append('店舗')
+    if not any(c in columns for c in INTAKE_DATE_COLUMNS):
+        missing.append('預り日（預り日時）')
+    if missing:
+        raise ValueError(
+            'CSV の列が想定と違います（半蔵の出力書式が変わった可能性があります）。'
+            f'見つからない列: {"、".join(missing)} ／ CSV の列: {", ".join(columns)}'
+        )
+
 
 def import_hanjow_csv(file_path: str) -> Dict[str, int]:
     """
@@ -112,6 +150,9 @@ def import_hanjow_csv(file_path: str) -> Dict[str, int]:
             # CSV リーダーを作成（ヘッダー行から）
             reader = csv.DictReader(f)
 
+            # 必須の列が無ければここで止める（全行エラーのまま「完了」にしない）
+            check_csv_columns(reader.fieldnames)
+
             # バッチ内重複検知用: (store_code, intake_date, tag_number, slip_number) の集合
             # 同一CSV内に同じ4-tupleの行が複数あった場合や、並行プロセスとの
             # TOCTOUレースで2行目が DB に届く前に検査される事故を防ぐ。
@@ -167,7 +208,8 @@ def _create_intake_item_from_csv_row(row: Dict[str, str], seen_in_batch: Optiona
     store_name_full = (row.get('店舗') or row.get('店舗名') or row.get('store_name') or '').strip()
     slip_number = (row.get('伝票No') or row.get('伝票番号') or row.get('slip_number') or '').strip()
     tag_number = (row.get('タグ') or row.get('タグ番号') or row.get('tag_number') or '').strip()
-    intake_date_str = (row.get('預り日') or row.get('預かり日') or row.get('intake_date') or '').strip()
+    # 預り日は列名が新旧 2 通りある（"預り日" / 2026-11-25 からの "預り日時"）。INTAKE_DATE_COLUMNS 参照
+    intake_date_str = intake_date_str_from_row(row)
     customer_name = (row.get('顧客名') or row.get('customer_name') or '').strip()
     customer_code = (row.get('顧客ｺｰﾄﾞ') or row.get('customer_code') or '').strip() or None
     product_name = (row.get('商品名') or row.get('product_name') or '').strip()
@@ -294,6 +336,7 @@ def _parse_date(date_str: str) -> date:
         - YYYY-MM-DD
         - YYYY/MM/DD
         - YYYYMMDD
+        - 上のいずれかに時刻が付いたもの（"2026/11/25 16：45"）。日付の部分だけを読む
 
     Args:
         date_str (str): 日付文字列
@@ -304,17 +347,25 @@ def _parse_date(date_str: str) -> date:
     Raises:
         ValueError: パースできない形式の場合
     """
-    # ハイフン区切り
-    if '-' in date_str:
-        return datetime.strptime(date_str, '%Y-%m-%d').date()
+    # 時刻つきは空白より前（日付の部分）だけを見る。
+    # 半蔵の CSV は 2026-11-25 から「預り日時」= "YYYY/MM/DD HH：MM"（全角コロン）になった。
+    parts = (date_str or '').split()
+    day = parts[0] if parts else ''
 
-    # スラッシュ区切り
-    if '/' in date_str:
-        return datetime.strptime(date_str, '%Y/%m/%d').date()
+    try:
+        # ハイフン区切り
+        if '-' in day:
+            return datetime.strptime(day, '%Y-%m-%d').date()
 
-    # 区切りなし（8桁）
-    if len(date_str) == 8 and date_str.isdigit():
-        return datetime.strptime(date_str, '%Y%m%d').date()
+        # スラッシュ区切り
+        if '/' in day:
+            return datetime.strptime(day, '%Y/%m/%d').date()
+
+        # 区切りなし（8桁）
+        if len(day) == 8 and day.isdigit():
+            return datetime.strptime(day, '%Y%m%d').date()
+    except ValueError:
+        pass
 
     raise ValueError(f"日付のパースに失敗: {date_str}")
 

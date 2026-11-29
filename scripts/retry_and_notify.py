@@ -298,6 +298,17 @@ def get_missing_journal_dates(app) -> list:
     return missing
 
 
+def has_rows(app, model_class, date_field, target_date: date) -> bool:
+    """指定日のデータが 1 件でも DB に入っているか。
+
+    リトライのあと「本当に入ったか」を確かめるために使う。取り込みスクリプトが正常終了しても
+    0 件のままなら復旧ではない（2026-11-25〜28 は、半蔵の CSV の列名が変わって全行エラーに
+    なっていたのに、終了コードだけを見て毎晩「復旧」と通知していた）。
+    """
+    with app.app_context():
+        return model_class.query.filter(date_field == target_date).count() > 0
+
+
 def retry_hanjow(target_date: date) -> bool:
     """
     指定日付の hanjow CSV インポートをリトライする。
@@ -583,17 +594,24 @@ def main():
 
     # ---- 2. hanjow CSV リトライ ----
     log("[step2] hanjow CSVリトライ開始...")
+    # 「復旧」に数えるのは、リトライ後に DB へ実際にデータが入った日だけ。
     recovered_hanjow = []
     for d in missing_hanjow:
         if retry_hanjow(d):
-            recovered_hanjow.append(d)
+            if has_rows(app, IntakeItem, IntakeItem.intake_date, d):
+                recovered_hanjow.append(d)
+            else:
+                log(f"  [hanjow] 取り込みは終了したが 0 件のまま: {d.strftime('%Y-%m-%d')} → 復旧に数えない")
 
     # ---- 3. ジャーナルデータ リトライ ----
     log("[step3] ジャーナルデータリトライ開始...")
     recovered_journal = []
     for d in missing_journal:
         if retry_journal(d):
-            recovered_journal.append(d)
+            if has_rows(app, JournalData, JournalData.date, d):
+                recovered_journal.append(d)
+            else:
+                log(f"  [journal] 取り込みは終了したが 0 件のまま: {d.strftime('%Y-%m-%d')} → 復旧に数えない")
 
     log(f"  hanjow リトライ成功: {len(recovered_hanjow)}日 / 試行: {len(missing_hanjow)}日")
     log(f"  journal リトライ成功: {len(recovered_journal)}日 / 試行: {len(missing_journal)}日")
